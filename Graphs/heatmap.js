@@ -176,23 +176,25 @@
     };
 
     const layout = {
-      title: {
-        text: `Seasonal Gas ${isCurrency ? 'Charges ($)' : 'Consumption (Therms)'} — ${selectedFY === 'all' ? 'All Fiscal Years' : selectedFY}`,
-        font: { size: 16 }
-      },
-      xaxis: {
-        title: 'Fiscal Year Month (Jul – Jun)',
-        side: 'top',
-        type: 'category'
-      },
-      yaxis: {
-        automargin: true,
-        type: 'category'
-      },
-      margin: { t: 90, b: 30, l: 220, r: 40 },
-      plot_bgcolor: '#f6f8fa'
+        title: {
+            text: `Seasonal Gas ${isCurrency ? 'Charges ($)' : 'Consumption (Therms)'} — ${selectedFY === 'all' ? 'All Fiscal Years' : selectedFY}`,
+            font: { size: 16 }
+        },
+        xaxis: {
+            title: {
+                text: 'Fiscal Year Month (Jul – Jun)',
+                standoff: 15 // Adds space between axis title and month labels
+            },
+            side: 'top',
+            type: 'category'
+        },
+        yaxis: {
+            automargin: true,
+            type: 'category'
+        },
+        margin: { t: 130, b: 30, l: 250, r: 40 }, // Increased top and left margins
+        plot_bgcolor: '#f6f8fa'
     };
-
     Plotly.newPlot('heatmap-chart', [trace], layout, { responsive: true });
     renderSummaryTable(allLabels, zMatrix, isCurrency);
   }

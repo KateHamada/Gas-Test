@@ -37,4 +37,4 @@ Interactive seasonal load analysis parsed dynamically from `gas_bill_summary_vie
 <!-- Dependencies: PapaParse (CSV parsing) & Plotly.js (Interactive Heatmap) -->
 <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
 <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
-<script src="./heatmap.js"></script>
+<script src="./Graphs/heatmap.js"></script>
