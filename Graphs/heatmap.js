@@ -9,9 +9,6 @@
   const metricSelect = document.getElementById('metric-select');
   const statusEl = document.getElementById('status-indicator');
 
-  /**
-   * Parse YYYY-M-D strings safely without timezone shift issues
-   */
   function parseLocalDate(dateStr) {
     if (!dateStr) return null;
     const parts = dateStr.trim().split('-').map(Number);
@@ -19,10 +16,6 @@
     return new Date(parts[0], parts[1] - 1, parts[2]);
   }
 
-  /**
-   * Determine the service month using the midpoint between last_bill_date and current_bill_date.
-   * This prevents billing dates on the 1st/2nd of a month from shifting usage into the wrong month.
-   */
   function getServiceMonthName(row) {
     const start = parseLocalDate(row.last_bill_date);
     const end = parseLocalDate(row.current_bill_date);
@@ -37,9 +30,6 @@
     return null;
   }
 
-  /**
-   * Deduplicate the database view by invoice_number and normalize fields
-   */
   function cleanAndDeduplicate(rawRows) {
     const seenInvoices = new Set();
     const cleaned = [];
@@ -59,7 +49,7 @@
       cleaned.push({
         invoice_number: inv,
         account: account,
-        label: `${note} (${account})`,
+        label: `${note}<br><span>(Acct: ${account})</span>`,
         fiscal_year: fy,
         month: serviceMonth,
         total_therms: parseFloat(row.total_therms) || 0,
@@ -71,9 +61,6 @@
     return cleaned;
   }
 
-  /**
-   * Populate the Fiscal Year dropdown dynamically from the CSV
-   */
   function populateFiscalYears(data) {
     const fys = Array.from(new Set(data.map(d => d.fiscal_year))).sort();
     fys.forEach(fy => {
@@ -83,7 +70,6 @@
       fySelect.appendChild(opt);
     });
 
-    // Default to FY24 or FY25 if available (most complete years)
     if (fys.includes('FY25')) {
       fySelect.value = 'FY25';
     } else if (fys.includes('FY24')) {
@@ -91,9 +77,6 @@
     }
   }
 
-  /**
-   * Aggregate data into a matrix [Accounts x FY_MONTHS] and render Plotly Heatmap + HTML Table
-   */
   function renderDashboard() {
     const selectedFY = fySelect.value;
     const metric = metricSelect.value;
@@ -103,38 +86,36 @@
       ? uniqueInvoices
       : uniqueInvoices.filter(d => d.fiscal_year === selectedFY);
 
-    // Sort account labels so largest consumers appear at the top
     const accountTotals = {};
     filtered.forEach(d => {
       accountTotals[d.label] = (accountTotals[d.label] || 0) + d[metric];
     });
 
-    // Ensure all 4 accounts appear even if 0 for a given FY
     const allLabels = Array.from(new Set(uniqueInvoices.map(d => d.label)))
       .sort((a, b) => (accountTotals[a] || 0) - (accountTotals[b] || 0));
 
-    // Build Z-matrix (rows = accounts, cols = Jul..Jun) and hover text
-    const zMatrix = [];
+    const rawZMatrix = [];
     const textMatrix = [];
     const hoverMatrix = [];
 
     allLabels.forEach(label => {
-      const zRow = [];
+      const cleanName = label.replace(/<br><span>.*?<\/span>/g, '');
+      const rawRow = [];
       const textRow = [];
       const hoverRow = [];
 
       FY_MONTHS.forEach(month => {
         const matches = filtered.filter(d => d.label === label && d.month === month);
         if (matches.length === 0) {
-          zRow.push(null);
+          rawRow.push(null);
           textRow.push('—');
-          hoverRow.push(`<b>${label}</b><br>Month: ${month} (${selectedFY})<br>No billing data`);
+          hoverRow.push(`<b>${cleanName}</b><br>Month: ${month} (${selectedFY})<br>No billing data`);
         } else {
           const sumVal = matches.reduce((acc, item) => acc + item[metric], 0);
           const sumTherms = matches.reduce((acc, item) => acc + item.total_therms, 0);
           const sumCost = matches.reduce((acc, item) => acc + item.current_charges, 0);
 
-          zRow.push(sumVal);
+          rawRow.push(sumVal);
           textRow.push(
             isCurrency
               ? `$${sumVal.toLocaleString(undefined, { maximumFractionDigits: 0 })}`
@@ -143,7 +124,7 @@
                 : sumVal.toFixed(1)
           );
           hoverRow.push(
-            `<b>${label}</b><br>` +
+            `<b>${cleanName}</b><br>` +
             `Period: ${month} (${selectedFY})<br>` +
             `Consumption: ${sumTherms.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} therms<br>` +
             `Charges: $${sumCost.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
@@ -151,15 +132,30 @@
         }
       });
 
-      zMatrix.push(zRow);
+      rawZMatrix.push(rawRow);
       textMatrix.push(textRow);
       hoverMatrix.push(hoverRow);
+    });
+
+    // Normalize each row independently: min -> 0 (light yellow), max -> 1 (dark red)
+    const normalizedZMatrix = rawZMatrix.map(row => {
+      const validVals = row.filter(v => v !== null);
+      if (validVals.length === 0) return row.map(() => null);
+      const min = Math.min(...validVals);
+      const max = Math.max(...validVals);
+      const range = max - min;
+
+      return row.map(v => {
+        if (v === null) return null;
+        if (range === 0) return 0.5;
+        return (v - min) / range;
+      });
     });
 
     const trace = {
       x: FY_MONTHS,
       y: allLabels,
-      z: zMatrix,
+      z: normalizedZMatrix,
       text: textMatrix,
       texttemplate: '%{text}',
       textfont: { size: 11 },
@@ -167,44 +163,44 @@
       hoverinfo: 'text',
       type: 'heatmap',
       colorscale: 'YlOrRd',
+      reversescale: true, // 0 (row min) = light yellow, 1 (row max) = dark red
+      zmin: 0,
+      zmax: 1,
       xgap: 2,
       ygap: 2,
-      colorbar: {
-        title: isCurrency ? 'Charges ($)' : 'Therms',
-        thickness: 15
-      }
+      showscale: false
     };
 
     const layout = {
+      title: {
+        text: `Seasonal Gas ${isCurrency ? 'Charges ($)' : 'Consumption (Therms)'} — ${selectedFY === 'all' ? 'All Fiscal Years' : selectedFY} (Row-Normalized)`,
+        font: { size: 16 },
+        x: 0.5,
+        xanchor: 'center'
+      },
+      xaxis: {
         title: {
-            text: `Seasonal Gas ${isCurrency ? 'Charges ($)' : 'Consumption (Therms)'} — ${selectedFY === 'all' ? 'All Fiscal Years' : selectedFY}`,
-            font: { size: 16 }
+          text: 'Fiscal Year Month (Jul – Jun)',
+          standoff: 15
         },
-        xaxis: {
-            title: {
-                text: 'Fiscal Year Month (Jul – Jun)',
-                standoff: 15 // Adds space between axis title and month labels
-            },
-            side: 'top',
-            type: 'category'
-        },
-        yaxis: {
-            automargin: true,
-            type: 'category'
-        },
-        margin: { t: 130, b: 30, l: 250, r: 40 }, // Increased top and left margins
-        plot_bgcolor: '#f6f8fa'
+        side: 'top',
+        type: 'category'
+      },
+      yaxis: {
+        automargin: true,
+        type: 'category',
+        tickfont: { size: 11 }
+      },
+      margin: { t: 120, b: 30, l: 200, r: 40 },
+      plot_bgcolor: '#f6f8fa'
     };
+
     Plotly.newPlot('heatmap-chart', [trace], layout, { responsive: true });
-    renderSummaryTable(allLabels, zMatrix, isCurrency);
+    renderSummaryTable(allLabels, rawZMatrix, isCurrency);
   }
 
-  /**
-   * Render an accessible HTML breakdown table beneath the heatmap
-   */
   function renderSummaryTable(labels, zMatrix, isCurrency) {
     const container = document.getElementById('summary-table-container');
-    // Reverse order so highest consumers appear at top of table
     const reversedLabels = [...labels].reverse();
     const reversedMatrix = [...zMatrix].reverse();
 
@@ -221,11 +217,12 @@
     `;
 
     reversedLabels.forEach((label, rIdx) => {
+      const cleanLabel = label.replace(/<br><span>/g, ' — ').replace(/<\/span>/g, '');
       const rowVals = reversedMatrix[rIdx];
       const rowTotal = rowVals.reduce((acc, v) => acc + (v || 0), 0);
 
       html += `<tr style="border-bottom: 1px solid #d0d7de;">`;
-      html += `<td style="padding: 8px; font-weight: 600; white-space: nowrap;">${label}</td>`;
+      html += `<td style="padding: 8px; font-weight: 600; white-space: nowrap;">${cleanLabel}</td>`;
 
       rowVals.forEach(val => {
         const formatted = val === null
@@ -248,7 +245,6 @@
     container.innerHTML = html;
   }
 
-  // Initialize CSV load
   Papa.parse(CSV_PATH, {
     download: true,
     header: true,
